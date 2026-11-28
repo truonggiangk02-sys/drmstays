@@ -14,11 +14,12 @@ export async function GET(request: NextRequest) {
   const hidden = env.PREVIEW_DEMO === "1" || env.COMING_SOON === "1" || !isIndexable(request.nextUrl.hostname);
   if (hidden) return new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   const origin = siteUrl() || request.nextUrl.origin;
-  const [vi, en, faqItems] = await Promise.all([
+  const [vi, en, faqItems, journalItems] = await Promise.all([
     getPublicCatalog(undefined, undefined, "vi").catch(() => null),
     getPublicCatalog(undefined, undefined, "en").catch(() => null),
     getContentItems("faq").catch(() => []),
+    getContentItems("journal").catch(() => []),
   ]);
-  const body = buildLlmsTxt(origin, { vi: vi?.buildings || [], en: en?.buildings || [] }, faqItems);
+  const body = buildLlmsTxt(origin, { vi: vi?.buildings || [], en: en?.buildings || [] }, faqItems, journalItems);
   return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
 }

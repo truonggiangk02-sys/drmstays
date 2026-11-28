@@ -2,6 +2,7 @@ import { buildingFromPrice, buildingRoomCount, type MediaBuilding } from "./buil
 import { pageMeta } from "./page-meta";
 import { CONTACT, propertyName } from "./site";
 import { ownLanguageText } from "./seo-copy";
+import { articleExcerpt, articleKey } from "./article";
 import type { ContentItem } from "./site-content";
 
 type LlmsType = { id: string; name: string; description?: string; areaSqm?: number; maxGuests?: number; beds?: number; priceFrom: number; rooms: unknown[] };
@@ -18,7 +19,7 @@ const line = (text: string) => text.replace(/\s+/g, " ").trim();
  * The /llms.txt document (https://llmstxt.org): who DRM Stays is, the facts an AI answer needs (place, prices, sizes,
  * languages, contact) and links to the page that holds each fact, in English with the Vietnamese pages linked too.
  */
-export function buildLlmsTxt(origin: string, catalog: { vi: LlmsBuilding[]; en: LlmsBuilding[] }, faq: ContentItem[]): string {
+export function buildLlmsTxt(origin: string, catalog: { vi: LlmsBuilding[]; en: LlmsBuilding[] }, faq: ContentItem[], journal: ContentItem[] = []): string {
   const out: string[] = [];
   const buildings = catalog.en.length ? catalog.en : catalog.vi;
   const prices = buildings.map(building => buildingFromPrice(building)).filter(price => price > 0);
@@ -81,6 +82,16 @@ export function buildLlmsTxt(origin: string, catalog: { vi: LlmsBuilding[]; en: 
       out.push("");
       out.push(`Q: ${line(item.title_en || item.title_vi)}`);
       out.push(`A: ${line(item.body_en || item.body_vi)}`);
+    }
+    out.push("");
+  }
+
+  const articles = journal.filter(item => (item.title_en || item.title_vi).trim());
+  if (articles.length) {
+    out.push("## Journal: guides from local hosts");
+    for (const item of articles) {
+      const summary = articleExcerpt(item.body_en || item.body_vi, 200);
+      out.push(`- [${line(item.title_en || item.title_vi)}](${origin}/en/journal/${articleKey(item)}) ([Tiếng Việt](${origin}/vi/journal/${articleKey(item)}))${summary ? `: ${summary}` : ""}`);
     }
     out.push("");
   }

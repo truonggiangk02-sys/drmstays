@@ -73,6 +73,11 @@ export const siteContentItems = sqliteTable("site_content_items", {
   published: integer("published").notNull().default(1),
   deleted: integer("deleted").notNull().default(0),
   position: integer("position").notNull().default(0),
+  /** Readable address of a journal article (/journal/<slug>); empty for other content. */
+  slug: text("slug").notNull().default(""),
+  /** UTC "YYYY-MM-DD HH:MM:SS"; set when the item is first saved as published / on every save. */
+  publishedAt: text("published_at"),
+  updatedAt: text("updated_at"),
 });
 
 export const landmarks = sqliteTable("landmarks", {

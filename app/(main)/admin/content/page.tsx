@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { AdminShell } from '@/components/admin-shell';
 import { isAdmin } from '@/lib/admin';
 import { contentSections, getEditableContent, getDeletedContent, type ContentItem, type ContentSection } from '@/lib/site-content';
+import { articleKey } from '@/lib/article';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,12 +18,14 @@ function ContentForm({ section, item, nextPosition, autoAvailable }: { section: 
     {item && <input type="hidden" name="id" value={item.id} />}
     <input type="hidden" name="section" value={section} /><input type="hidden" name="action" value={isNew ? 'create' : 'save'} />
     <label>Tiêu đề tiếng Việt<input name="titleVi" defaultValue={item?.title_vi} required maxLength={180} /></label>
-    <label>Nội dung tiếng Việt<textarea name="bodyVi" defaultValue={item?.body_vi} rows={5} /></label>
+    {section === 'journal' && <label>Đường dẫn bài (slug)<input name="slug" defaultValue={item?.slug} maxLength={80} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="Để trống = tự tạo từ tiêu đề tiếng Anh, ví dụ where-to-stay-in-da-nang" /></label>}
+    <label>Nội dung tiếng Việt<textarea name="bodyVi" defaultValue={item?.body_vi} rows={section === 'journal' ? 16 : 5} maxLength={section === 'journal' ? 20000 : 8000} /></label>
+    {section === 'journal' && <p className="admin-hint">Cách viết để bài có tiêu đề mục, danh sách, link: dòng đứng riêng và kết thúc bằng dấu “?” sẽ thành tiêu đề mục. Dòng bắt đầu bằng “- ” thành danh sách. Dòng “FAQ” thành tiêu đề, rồi các cặp “Q: …” / “A: …” (hoặc “Hỏi:” / “Đáp:”) thành hỏi–đáp và dữ liệu FAQ cho Google. Link: [chữ hiển thị](/en/stays). Câu đầu tiên của bài chính là mô tả hiện trên Google, nên viết thành câu trả lời trực tiếp (tối đa khoảng 150 ký tự). Dòng “Last updated” có thể bỏ, website tự hiện ngày đăng và ngày cập nhật.</p>}
     <label className="catalog-check"><input type="checkbox" name="autoTranslate" defaultChecked={autoAvailable} disabled={!autoAvailable} /> Tự dịch sang tiếng Anh khi lưu {!autoAvailable && '(chưa cấu hình)'}</label>
     <details className="translation-review"><summary>Xem hoặc chỉnh bản tiếng Anh</summary>
       <p>Bỏ chọn “Tự dịch” ở trên nếu bạn muốn giữ bản tiếng Anh tự sửa.</p>
       <label>English title<input name="titleEn" defaultValue={item?.title_en} maxLength={180} /></label>
-      <label>English content<textarea name="bodyEn" defaultValue={item?.body_en} rows={5} /></label>
+      <label>English content<textarea name="bodyEn" defaultValue={item?.body_en} rows={section === 'journal' ? 16 : 5} maxLength={section === 'journal' ? 20000 : 8000} /></label>
     </details>
     <label>Thứ tự<input type="number" name="position" min="0" max="1000" defaultValue={item?.position ?? nextPosition ?? 0} /></label>
     {!isNew && <label className="catalog-check"><input type="checkbox" name="published" defaultChecked={item?.published === 1} /> Hiển thị trên website</label>}
@@ -41,7 +44,7 @@ export default async function ContentAdmin({ searchParams }: { searchParams: Pro
     <nav className="content-jump" aria-label="Chuyển nhanh tới phần">{contentSections.map(section => <a key={section} href={`#${section}`}>{jumpNames[section]}</a>)}</nav>
     {sections.map(({ section, items }) => <section key={section} id={section} className="content-admin-section">
       <h2>{labels[section]}</h2>
-      {items.map(item => <article key={item.id} className="content-admin-item"><Link className="media-edit-link" href={`/admin/media?open=${item.id}#item-${item.id}`}>Tải ảnh cho mục này ↗</Link><ContentForm section={section} item={item} autoAvailable={!!env.OPENAI_API_KEY} />
+      {items.map(item => <article key={item.id} className="content-admin-item"><Link className="media-edit-link" href={`/admin/media?open=${item.id}#item-${item.id}`}>Tải ảnh cho mục này ↗</Link>{section === 'journal' && item.published === 1 && <a className="media-edit-link" href={`/en/journal/${articleKey(item)}`} target="_blank" rel="noopener">Xem bài trên website ↗</a>}<ContentForm section={section} item={item} autoAvailable={!!env.OPENAI_API_KEY} />
         <form action="/api/admin/content" method="post"><input type="hidden" name="id" value={item.id} /><input type="hidden" name="section" value={section} /><input type="hidden" name="action" value="delete" /><button className="content-delete" aria-label={`Xóa ${item.title_vi}`}>Xóa</button></form>
       </article>)}
       <details className="content-admin-new"><summary>Thêm mục vào {labels[section]}</summary><ContentForm section={section} nextPosition={items.length + 1} autoAvailable={!!env.OPENAI_API_KEY} /></details>

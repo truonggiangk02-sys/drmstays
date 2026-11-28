@@ -8,6 +8,8 @@ export const pageSections = contentSections.filter(section => section !== 'revie
 export type ContentItem = {
   id: string; section: ContentSection; title_vi: string; title_en: string;
   body_vi: string; body_en: string; published: number; deleted: number; position: number;
+  /** Journal articles only: readable address, and UTC "YYYY-MM-DD HH:MM:SS" publish/update times (see drizzle/0019). */
+  slug?: string; published_at?: string | null; updated_at?: string | null;
 };
 export type ContentImage = { id: string; url: string; alt: string; width?: number; height?: number };
 
@@ -86,10 +88,24 @@ function defaultsFor(section: ContentSection): ContentItem[] {
   return sampleContent.filter(item => item.section === section);
 }
 
+const BASE_COLUMNS = 'id, section, title_vi, title_en, body_vi, body_en, published, deleted, position';
+const ALL_COLUMNS = `${BASE_COLUMNS}, slug, published_at, updated_at`;
+
+/**
+ * Reads content items. The slug and date columns come from migration 0019; until a database has it, the older
+ * columns are read instead, so a deploy that is ahead of its migration cannot take the public pages down.
+ */
+async function selectItems(clause: string, binds: unknown[]) {
+  const db = env.DB;
+  if (!db) return { results: [] as ContentItem[] };
+  const run = (columns: string) => db.prepare(`SELECT ${columns} FROM site_content_items ${clause}`).bind(...binds).all<ContentItem>();
+  try { return await run(ALL_COLUMNS); } catch { return await run(BASE_COLUMNS); }
+}
+
 export async function getContentItems(section: ContentSection): Promise<ContentItem[]> {
   const defaults = defaultsFor(section);
   if (!env.DB) return defaults;
-  const result = await env.DB.prepare('SELECT id, section, title_vi, title_en, body_vi, body_en, published, deleted, position FROM site_content_items WHERE section = ? ORDER BY position, id').bind(section).all<ContentItem>();
+  const result = await selectItems('WHERE section = ? ORDER BY position, id', [section]);
   const overrides = new Map((result.results || []).map(item => [item.id, item]));
   const merged = [...defaults.map(item => overrides.get(item.id) || item), ...(result.results || []).filter(item => !defaults.some(defaultItem => defaultItem.id === item.id))];
   return merged.filter(item => item.published === 1 && item.deleted !== 1).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
@@ -98,14 +114,14 @@ export async function getContentItems(section: ContentSection): Promise<ContentI
 export async function getEditableContent(section: ContentSection): Promise<ContentItem[]> {
   const defaults = defaultsFor(section);
   if (!env.DB) return defaults;
-  const result = await env.DB.prepare('SELECT id, section, title_vi, title_en, body_vi, body_en, published, deleted, position FROM site_content_items WHERE section = ? ORDER BY position, id').bind(section).all<ContentItem>();
+  const result = await selectItems('WHERE section = ? ORDER BY position, id', [section]);
   const overrides = new Map((result.results || []).map(item => [item.id, item]));
   return [...defaults.map(item => overrides.get(item.id) || item), ...(result.results || []).filter(item => !defaults.some(defaultItem => defaultItem.id === item.id))].filter(item => item.deleted !== 1).sort((a,b) => a.position - b.position || a.id.localeCompare(b.id));
 }
 
 export async function getDeletedContent(section: ContentSection): Promise<ContentItem[]> {
   if (!env.DB) return [];
-  const result = await env.DB.prepare('SELECT id, section, title_vi, title_en, body_vi, body_en, published, deleted, position FROM site_content_items WHERE section = ? AND deleted = 1 ORDER BY position, id').bind(section).all<ContentItem>();
+  const result = await selectItems('WHERE section = ? AND deleted = 1 ORDER BY position, id', [section]);
   return (result.results || []).map(item => {
     const sample = sampleContent.find(sampleItem => sampleItem.id === item.id && sampleItem.section === section);
     return sample && !item.title_vi ? { ...sample, deleted: 1 } : item;

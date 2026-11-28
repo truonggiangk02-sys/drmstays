@@ -1,6 +1,6 @@
 import { alertOutage } from '@/lib/alerts';
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { notFound, permanentRedirect, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
 import { env } from 'cloudflare:workers';
 import { getPublicCatalog } from '@/lib/public-catalog';
@@ -22,7 +22,10 @@ import { PublicHome } from '@/components/public-home';
 import { getContactChannels, instagramMessageUrl, messengerUrl } from '@/lib/contact-channels';
 import { getSocialLinks, publicSocialLinks, type SocialLink } from '@/lib/social-links';
 import { policies, policySections, POLICIES_UPDATED, type PolicySection } from '@/lib/policies';
-import { breadcrumbData, faqData, structuredData } from '@/lib/structured-data';
+import { articleData, breadcrumbData, faqData, structuredData } from '@/lib/structured-data';
+import { ArticleBody } from '@/components/article-body';
+import { articleExcerpt, articleFaq, articleKey, articleSummary, findArticle, parseArticle } from '@/lib/article';
+import { toLastmod } from '@/lib/sitemap';
 import { ownLanguageText } from '@/lib/seo-copy';
 import { groupByFloor } from '@/lib/catalog-progress';
 import { buildingCover, buildingFromPrice, buildingPhotos, buildingRoomCount, mixedBuildingPhotos } from '@/lib/building-media';
@@ -87,6 +90,7 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
   const lang: Lang = input, [section, id] = segments;
   const path = segments.length ? `/${segments.join('/')}` : '';
   let title: string | undefined, description: string = homeMeta[lang].description, image: string | undefined, imageSize: { width?: number; height?: number } = {};
+  let articlePath: string | undefined, articleTimes: { published?: string | null; updated?: string | null } | undefined;
   if (!section) { title = homeTitle[lang]; }
   else if (section === 'buildings' || section === 'rooms' || section === 'types') {
     const data = await catalog(undefined, undefined, lang);
@@ -110,10 +114,15 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
     if (!(await getContentItems('journal')).length) return { title: lang === 'vi' ? 'Không tìm thấy' : 'Not found', robots: { index: false } };
     title = pageMeta[lang].journal.title; description = pageMeta[lang].journal.description;
   } else if (section === 'journal' && id) {
-    const article = (await getContentItems('journal')).find(item => item.id === id);
+    const article = findArticle(await getContentItems('journal'), id);
     if (!article) return { title: lang === 'vi' ? 'Không tìm thấy' : 'Not found', robots: { index: false } };
     title = contentTitle(article, lang);
-    description = summarize(contentBody(article, lang) || description);
+    description = summarize(articleSummary(contentBody(article, lang)) || description);
+    // The address search engines should keep is the readable one, whichever address was opened.
+    articlePath = `/journal/${articleKey(article)}`;
+    articleTimes = { published: article.published_at, updated: article.updated_at };
+    const photo = (await getContentImages([article]).catch(() => ({} as Record<string, ContentImage[]>)))[article.id]?.[0];
+    if (photo) { image = photo.url; imageSize = imgSize(photo); }
   } else if (section in pageMeta[lang]) {
     const meta = pageMeta[lang][section as keyof typeof pageMeta['vi']];
     title = meta.title; description = meta.description;
@@ -123,12 +132,13 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
     if (policy) description = summarize(policy.intro);
   }
   const ogImage = absoluteUrl(image || OG_DEFAULT.url);
+  const pagePath = articlePath ?? path;
   return {
     ...(title ? { title: section ? title : { absolute: title } } : {}),
     description,
     // Canonical and hreflang URLs must be absolute, so they are only emitted once SITE_URL is configured.
-    ...(siteUrl() ? { alternates: { canonical: `/${lang}${path}`, languages: { vi: `/vi${path}`, en: `/en${path}`, 'x-default': `/en${path}` } } } : {}),
-    openGraph: { type: 'website', locale: lang === 'vi' ? 'vi_VN' : 'en_US', title: title || homeTitle[lang], description, ...(siteUrl() ? { url: `/${lang}${path}` } : {}), ...(ogImage ? { images: [{ url: ogImage, ...(image ? imageSize : { width: OG_DEFAULT.width, height: OG_DEFAULT.height }) }] } : {}) },
+    ...(siteUrl() ? { alternates: { canonical: `/${lang}${pagePath}`, languages: { vi: `/vi${pagePath}`, en: `/en${pagePath}`, 'x-default': `/en${pagePath}` } } } : {}),
+    openGraph: { ...(articleTimes ? { type: 'article' as const, ...(toLastmod(articleTimes.published) ? { publishedTime: toLastmod(articleTimes.published) } : {}), ...(toLastmod(articleTimes.updated) ? { modifiedTime: toLastmod(articleTimes.updated) } : {}) } : { type: 'website' as const }), locale: lang === 'vi' ? 'vi_VN' : 'en_US', title: title || homeTitle[lang], description, ...(siteUrl() ? { url: `/${lang}${pagePath}` } : {}), ...(ogImage ? { images: [{ url: ogImage, ...(image ? imageSize : { width: OG_DEFAULT.width, height: OG_DEFAULT.height }) }] } : {}) },
   };
 }
 
@@ -191,6 +201,22 @@ function TypeRooms({ type, lang, dateQuery }: { type: RoomType; lang: Lang; date
   const t = copy[lang];
   return <section className="dv-block" data-reveal><h2><Ico name="home" accent="green" size="sm" />{t.roomsOfType}</h2>{groupByFloor(type.rooms).map(group => <div key={group.floor || 'none'} className="structure-type-floor"><h3>{group.floor ? `${t.viewByFloor} ${group.floor}` : ''}</h3><ul className="structure-room-chips">{group.rooms.map(entry => <li key={entry.id} className={dateQuery && entry.available !== null ? (entry.available ? 'is-available' : 'is-unavailable') : ''}><i aria-hidden="true" /><strong>{entry.name}</strong>{entry.monthlyPrice > 0 && entry.monthlyPrice !== type.priceFrom && <span>{money(entry.monthlyPrice)} ₫</span>}{dateQuery && entry.available !== null && <small>{entry.available ? t.available : t.unavailable}</small>}</li>)}</ul></div>)}</section>;
 }
+const articleDate = (value: string | null | undefined, lang: Lang) => {
+  const iso = toLastmod(value);
+  return iso ? { iso, text: new Intl.DateTimeFormat(lang === 'vi' ? 'vi-VN' : 'en-GB', { dateStyle: 'long', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(iso)) } : null;
+};
+/** One journal article: cover photo, dates, the text as real headings/lists/links, and any further photos. The title is the page's <h1>. */
+function ArticleView({ article, lang, images }: { article: ContentItem; lang: Lang; images: ContentImage[] }) {
+  const [cover, ...rest] = images;
+  const published = articleDate(article.published_at, lang), updated = articleDate(article.updated_at, lang);
+  const title = contentTitle(article, lang);
+  return <article className="structure-article">
+    {cover && <img className="structure-article-cover" src={cover.url} alt={cover.alt || title} {...imgSize(cover)} />}
+    {published && <p className="structure-article-dates"><time dateTime={published.iso}>{lang === 'vi' ? 'Đăng ngày' : 'Published'} {published.text}</time>{updated && updated.text !== published.text && <> · <time dateTime={updated.iso}>{lang === 'vi' ? 'Cập nhật' : 'Updated'} {updated.text}</time></>}</p>}
+    <ArticleBody body={contentBody(article, lang)} lang={lang} hideUpdated={!!published} />
+    {rest.length > 0 && <div className="structure-article-gallery">{rest.map(image => <img key={image.id} src={image.url} alt={image.alt || title} {...imgSize(image)} />)}</div>}
+  </article>;
+}
 function ContentCards({ items, lang, images }: { items: ContentItem[]; lang: Lang; images: Record<string, ContentImage[]> }) { return items.length ? <div className="structure-content-grid">{items.map(item => <article className="structure-content-card" key={item.id}>{images[item.id]?.[0] && <img className="structure-content-cover" src={images[item.id][0].url} alt={images[item.id][0].alt || contentTitle(item, lang)} {...imgSize(images[item.id][0])} />}<h2>{contentTitle(item, lang)}</h2><p>{contentBody(item, lang)}</p>{images[item.id]?.length > 1 && <div className="structure-content-gallery">{images[item.id].slice(1).map(image => <img key={image.id} src={image.url} alt={image.alt || contentTitle(item, lang)} {...imgSize(image)} />)}</div>}</article>)}</div> : <p>{copy[lang].empty}</p>; }
 
 async function catalog(checkIn: string | undefined, checkOut: string | undefined, lang: Lang) { try { return await getPublicCatalog(checkIn, checkOut, lang); } catch (error) { const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error); console.error('Public catalog failed:', why); await alertOutage('public-catalog', `the public site cannot load its building list, visitors see "not ready".\n${why.slice(0, 200)}`); return null; } }
@@ -237,8 +263,10 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     !section ? getContentImages(homeReviews).catch(() => ({} as Record<string, ContentImage[]>)) : none({} as Record<string, ContentImage[]>),
     !section ? getContentImages(homeServices).catch(() => ({} as Record<string, ContentImage[]>)) : none({} as Record<string, ContentImage[]>),
   ]);
-  const article = section === 'journal' && id ? content.find(item => item.id === id) : undefined;
+  const article = section === 'journal' && id ? findArticle(content, id) : undefined;
   if (section === 'journal' && id && !article) notFound();
+  // An older address (the article's id) moves permanently to the readable one.
+  if (article && id !== articleKey(article)) permanentRedirect(`/${lang}/journal/${articleKey(article)}`);
   const sectionTitles: Record<string,string> = { privacy: policies[lang].privacy.title, cancellation: policies[lang].cancellation.title, terms: policies[lang].terms.title, stays: t.navStays, 'room-types': t.navRoomTypes, services: t.navServices, partners: t.partnerTitle, about: t.navAbout, journal: t.navJournal, faq: t.navFaq, contact: t.navContact };
   const sectionH1 = section && section in pageMeta[lang] ? pageMeta[lang][section as keyof typeof pageMeta['vi']].h1 : undefined;
   const title = building ? propertyName(building.name) : roomType ? roomType.name : room?.name || (article ? contentTitle(article, lang) : sectionH1 || sectionTitles[section || ''] || '');
@@ -251,6 +279,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const ld = env.PREVIEW_DEMO === '1' ? null : !section ? structuredData('home', lang, undefined, undefined, { sameAs: socialLinks.map(link => link.url), buildings: data?.buildings || [], priceFrom: lowestPrice((data?.buildings || []).map(buildingFromPrice)) }) : building ? structuredData('building', lang, { ...building, description: ownLanguageText(building.description, lang) }) : room ? structuredData('room', lang, { ...room, description: ownLanguageText(room.description, lang) }, data?.buildings.find(item => item.rooms.some(r => r.id === room.id))) : roomType ? structuredData('type', lang, { id: roomType.id, name: roomType.name, description: ownLanguageText(roomType.description, lang), monthlyPrice: roomType.priceFrom, areaSqm: roomType.areaSqm, maxGuests: roomType.maxGuests, beds: roomType.beds, images: roomType.images }, roomType.building) : null;
   const faqItems = section === 'faq' ? content : !section ? homeFaq.slice(0, 6) : [];
   const faqLd = env.PREVIEW_DEMO === '1' ? null : faqData(faqItems.map(item => ({ question: contentTitle(item, lang), answer: contentBody(item, lang) })), lang);
+  const articleImage = article ? contentImages[article.id]?.[0] : undefined;
+  const articleLd = env.PREVIEW_DEMO === '1' || !article ? null : articleData({ lang, title, description: summarize(articleSummary(contentBody(article, lang))), path: `/${lang}/journal/${articleKey(article)}`, image: articleImage ? absoluteUrl(articleImage.url) ?? undefined : undefined, published: article.published_at, updated: article.updated_at });
+  const articleFaqLd = env.PREVIEW_DEMO === '1' || !article ? null : faqData(articleFaq(parseArticle(contentBody(article, lang))), lang);
   const homeCrumb = { name: lang === 'vi' ? 'Trang chủ' : 'Home', path: `/${lang}` };
   const staysCrumb = { name: t.navStays, path: `/${lang}/stays` };
   const roomBuilding = room ? data?.buildings.find(item => item.rooms.some(r => r.id === room.id)) : undefined;
@@ -258,8 +289,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const crumbs = env.PREVIEW_DEMO === '1' ? null : building ? breadcrumbData([homeCrumb, staysCrumb, { name: title, path: `/${lang}/buildings/${building.id}` }])
     : room ? breadcrumbData([homeCrumb, staysCrumb, ...(roomBuilding ? [buildingCrumb(roomBuilding)] : []), { name: title, path: `/${lang}/rooms/${room.id}` }])
     : roomType ? breadcrumbData([homeCrumb, staysCrumb, buildingCrumb(roomType.building), { name: title, path: `/${lang}/types/${roomType.id}` }])
-    : article ? breadcrumbData([homeCrumb, { name: t.navJournal, path: `/${lang}/journal` }, { name: title, path: `/${lang}/journal/${article.id}` }]) : null;
-  return <div className="structure-site" lang={lang}>{ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(ld) }} />}{crumbs && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(crumbs) }} />}{faqLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(faqLd) }} />}{env.PREVIEW_DEMO === '1' && <p className="catalog-demo-banner">{t.demo}</p>}<Header lang={lang} segments={segments} dateQuery={dateQuery} showJournal={showJournal} />
+    : article ? breadcrumbData([homeCrumb, { name: t.navJournal, path: `/${lang}/journal` }, { name: title, path: `/${lang}/journal/${articleKey(article)}` }]) : null;
+  return <div className="structure-site" lang={lang}>{ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(ld) }} />}{crumbs && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(crumbs) }} />}{faqLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(faqLd) }} />}{articleLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(articleLd) }} />}{articleFaqLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(articleFaqLd) }} />}{env.PREVIEW_DEMO === '1' && <p className="catalog-demo-banner">{t.demo}</p>}<Header lang={lang} segments={segments} dateQuery={dateQuery} showJournal={showJournal} />
     <main id="main-content"><PageTransition>
     {!section && <PublicHome lang={lang} buildings={data?.buildings || []} journal={content} home={homeContent!} services={homeServices} serviceImages={homeServiceImages} faq={homeFaq} reviews={homeReviews} reviewImages={reviewImages} roomTypes={(data?.buildings || []).flatMap(item => item.types.map(type => ({ id: type.id, name: type.name, building: propertyName(item.name), image: type.images[0], priceFrom: type.priceFrom, areaSqm: type.areaSqm, beds: type.beds, maxGuests: type.maxGuests })))} />}
     {section === 'room-types' && <RoomTypesPage lang={lang} title={title} dateQuery={dateQuery} empty={t.empty} buildings={(data?.buildings || []).filter(item => item.types.length).map(item => ({ id: item.id, name: propertyName(item.name), address: item.address, cover: buildingPhotos(item).find(photo => !item.types.some(type => type.images.slice(0, 2).some(shown => shown.url === photo.url))), types: item.types.map(type => ({ id: type.id, name: type.name, images: type.images.slice(0, 2), priceFrom: type.priceFrom, areaSqm: type.areaSqm, beds: type.beds, maxGuests: type.maxGuests, roomCount: type.rooms.length, availableCount: type.availableCount })) }))} />}
@@ -298,7 +329,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
       {room.rules && <DetailBlock title={t.rules} icon="shield" accent="green"><RuleRows text={room.rules} /></DetailBlock>}
       {room.floorplans.length > 0 && <DetailBlock title={t.floorplan} icon="plan" accent="violet"><Floorplans title={t.floorplan} items={room.floorplans} bare /></DetailBlock>}
     </DetailShell> : <section className="structure-page-hero"><h1>{title || t.noResults}</h1></section>)}
-    {['journal','faq','contact'].includes(section || '') && <><section className="structure-page-hero"><span className="eyebrow">DRM STAYS</span><h1>{title}</h1>{section === 'partners' && <p>{lang === 'vi' ? 'Chia sẻ thông tin tòa nhà và nhu cầu hợp tác. Chúng tôi sẽ liên hệ để trao đổi phương án phù hợp.' : 'Share your building details and partnership goals. Our team will contact you to discuss a suitable approach.'}</p>}</section>{section === 'contact' && <OfficeMap lang={lang} />}<section className="structure-section structure-content">{false && <img className="structure-logo-large" src="/drm-stay-logo.png" alt="DRM STAY — Your Stay Our Care" {...LOGO_SIZE} />}{section === 'journal' ? article ? <><Link className="structure-back" href={`/${lang}/journal`}>← {t.backJournal}</Link><ContentCards items={[article]} lang={lang} images={contentImages} /></> : content.length ? <div>{content.map(item => <Link className="structure-article-link" key={item.id} href={`/${lang}/journal/${item.id}`}>{contentImages[item.id]?.[0] && <img src={contentImages[item.id][0].url} alt={contentImages[item.id][0].alt || contentTitle(item,lang)} {...imgSize(contentImages[item.id][0])} />}<strong>{contentTitle(item,lang)}</strong><span>{contentBody(item,lang).slice(0,180)}…</span></Link>)}</div> : <p>{t.empty}</p> : isContent && section !== 'services' && <ContentCards items={content} lang={lang} images={contentImages} />}{section === 'partners' && <>{q.sent === '1' && <p role="status">{t.received}</p>}<form className="structure-form" action="/api/partner-inquiries" method="post"><input type="hidden" name="lang" value={lang} /><label>{t.name}<input name="name" required maxLength={100} /></label><label>{t.phone}<input name="phone" required maxLength={24} /></label><label>{t.email}<input name="email" type="email" maxLength={254} /></label><label>{t.partnerProperty}<input name="property" maxLength={200} /></label><label>{t.message}<textarea name="message" rows={5} maxLength={2000} /></label><label className="honeypot" aria-hidden="true">Website<input name="website" tabIndex={-1} autoComplete="off" /></label><button>{t.partnerSend}</button><small><Link href={`/${lang}/privacy`}>{lang === 'vi' ? 'Chính sách quyền riêng tư' : 'Privacy Policy'}</Link></small></form></>}{section === 'contact' && <><ContactDetails lang={lang} socials={socialLinks} />{q.sent === '1' && <p role="status">{t.received}</p>}<p>{t.contactText}</p><ContactForm lang={lang} roomId="" />{contactPhoto && <img className="editorial-contact-photo" src={contactPhoto.url} alt={contactPhoto.alt || "DRM Stays apartment"} loading="lazy" {...imgSize(contactPhoto)} />}</>}</section></>}
+    {['journal','faq','contact'].includes(section || '') && <><section className="structure-page-hero"><span className="eyebrow">DRM STAYS</span><h1>{title}</h1>{section === 'partners' && <p>{lang === 'vi' ? 'Chia sẻ thông tin tòa nhà và nhu cầu hợp tác. Chúng tôi sẽ liên hệ để trao đổi phương án phù hợp.' : 'Share your building details and partnership goals. Our team will contact you to discuss a suitable approach.'}</p>}</section>{section === 'contact' && <OfficeMap lang={lang} />}<section className="structure-section structure-content">{false && <img className="structure-logo-large" src="/drm-stay-logo.png" alt="DRM STAY — Your Stay Our Care" {...LOGO_SIZE} />}{section === 'journal' ? article ? <><Link className="structure-back" href={`/${lang}/journal`}>← {t.backJournal}</Link><ArticleView article={article} lang={lang} images={contentImages[article.id] || []} /></> : content.length ? <div>{content.map(item => <Link className="structure-article-link" key={item.id} href={`/${lang}/journal/${articleKey(item)}`}>{contentImages[item.id]?.[0] && <img src={contentImages[item.id][0].url} alt={contentImages[item.id][0].alt || contentTitle(item,lang)} {...imgSize(contentImages[item.id][0])} />}<strong>{contentTitle(item,lang)}</strong><span>{articleExcerpt(contentBody(item, lang))}</span></Link>)}</div> : <p>{t.empty}</p> : isContent && section !== 'services' && <ContentCards items={content} lang={lang} images={contentImages} />}{section === 'partners' && <>{q.sent === '1' && <p role="status">{t.received}</p>}<form className="structure-form" action="/api/partner-inquiries" method="post"><input type="hidden" name="lang" value={lang} /><label>{t.name}<input name="name" required maxLength={100} /></label><label>{t.phone}<input name="phone" required maxLength={24} /></label><label>{t.email}<input name="email" type="email" maxLength={254} /></label><label>{t.partnerProperty}<input name="property" maxLength={200} /></label><label>{t.message}<textarea name="message" rows={5} maxLength={2000} /></label><label className="honeypot" aria-hidden="true">Website<input name="website" tabIndex={-1} autoComplete="off" /></label><button>{t.partnerSend}</button><small><Link href={`/${lang}/privacy`}>{lang === 'vi' ? 'Chính sách quyền riêng tư' : 'Privacy Policy'}</Link></small></form></>}{section === 'contact' && <><ContactDetails lang={lang} socials={socialLinks} />{q.sent === '1' && <p role="status">{t.received}</p>}<p>{t.contactText}</p><ContactForm lang={lang} roomId="" />{contactPhoto && <img className="editorial-contact-photo" src={contactPhoto.url} alt={contactPhoto.alt || "DRM Stays apartment"} loading="lazy" {...imgSize(contactPhoto)} />}</>}</section></>}
     {section === 'about' && <AboutPage lang={lang} title={title} items={content} metrics={metricItems} buildings={data?.buildings || []} />}
     {section === 'partners' && <InvestorPage lang={lang} title={title} items={content} metrics={metricItems} buildings={data?.buildings || []} images={contentImages} sent={q.sent === '1'} labels={{ name: t.name, phone: t.phone, email: t.email, property: t.partnerProperty, message: t.message, send: t.partnerSend, received: t.received }} />}
     {section === 'services' && <ServicesShowcase lang={lang} title={title} items={content} images={contentImages} photos={mixedBuildingPhotos(data?.buildings || [])} />}

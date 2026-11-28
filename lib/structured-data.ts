@@ -1,4 +1,5 @@
 import { absoluteUrl, CONTACT, propertyName, SITE_NAME, siteUrl } from './site';
+import { toLastmod } from './sitemap';
 
 type Lang = 'vi' | 'en';
 type Photo = { url: string };
@@ -61,6 +62,33 @@ export function breadcrumbData(items: Array<{ name: string; path: string }>): ob
     '@type': 'BreadcrumbList',
     itemListElement: items.map((item, index) => ({ '@type': 'ListItem', position: index + 1, name: item.name, item: `${base}${item.path}` })),
   };
+}
+
+/**
+ * BlogPosting for a journal article. `path` is the article's own site path (e.g. `/en/journal/where-to-stay`);
+ * the dates are the UTC "YYYY-MM-DD HH:MM:SS" values stored with the article. Null without SITE_URL (absolute addresses are required).
+ */
+export function articleData(article: { lang: Lang; title: string; description: string; path: string; image?: string; published?: string | null; updated?: string | null }): object | null {
+  const base = siteUrl();
+  if (!base || !article.title.trim()) return null;
+  const url = `${base}${article.path}`;
+  const published = toLastmod(article.published);
+  const modified = toLastmod(article.updated) || published;
+  const organization = { '@type': 'Organization', name: SITE_NAME, url: base };
+  return clean({
+    '@context': 'https://schema.org',
+    '@type': 'BlogPosting',
+    headline: article.title.trim().slice(0, 110),
+    description: article.description,
+    inLanguage: article.lang,
+    url,
+    mainEntityOfPage: { '@type': 'WebPage', '@id': url },
+    image: article.image ? [article.image] : undefined,
+    datePublished: published,
+    dateModified: modified,
+    author: organization,
+    publisher: { ...organization, logo: { '@type': 'ImageObject', url: `${base}/drm-stay-logo.png` } },
+  });
 }
 
 /** FAQPage for questions shown on the page (Google and AI answers quote these). Null without SITE_URL or questions. */
