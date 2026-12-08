@@ -6,11 +6,18 @@ const IMG1 = "11111111-1111-4111-8111-111111111111";
 const IMG2 = "22222222-2222-4222-8222-222222222222";
 const ALT = "Quiet lane in An Thuong with apartment buildings and parked motorbikes at dusk";
 
-/** A paragraph of exactly `count` English words in short sentences (no keyword, no numbers, no Vietnamese words). */
+/** A paragraph of exactly `count` English words with sentences of different lengths (no keyword, no Vietnamese words, no money). */
+const FILLER_SENTENCES = [
+  "The quiet lane keeps the apartment calm at night while the market stays close by foot", // 16 words
+  "We walk it daily",
+  "A coffee stand opens at 6 each morning near the corner",
+  "Guests from Seoul and Berlin often tell us the walk to My Khe takes about 12 minutes at an easy pace",
+  "Short lanes help",
+];
+const FILLER_TOKENS = FILLER_SENTENCES.flatMap(sentence => sentence.split(" ").map((word, i, all) => ({ word, end: i === all.length - 1 })));
 function filler(count: number): string {
-  const sentence = "The quiet lane keeps the apartment calm at night while the market stays close by foot".split(" "); // 16 words
   const out: string[] = [];
-  for (let i = 0; i < count; i++) out.push(sentence[i % sentence.length] + (i % sentence.length === sentence.length - 1 || i === count - 1 ? "." : ""));
+  for (let i = 0; i < count; i++) { const token = FILLER_TOKENS[i % FILLER_TOKENS.length]; out.push(token.word + (token.end || i === count - 1 ? "." : "")); }
   return out.join(" ");
 }
 

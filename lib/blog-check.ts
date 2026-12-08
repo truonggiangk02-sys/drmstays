@@ -1,9 +1,10 @@
 import { BLOG, isIntent, isLevel, isTemplate, isTopic } from './blog-standard';
 import { bodyWords, countTextWords, faqItems, markdownLinks, mediaImageId, outline, sectionLines } from './journal-markdown';
+import { checkAiStyle } from './ai-style';
 import { looksVietnamese } from './seo-copy';
 
 /*
- * The blog standard as code: rules R01-R27 of the admin spec. Pure functions, so the editor runs them while the
+ * The blog standard as code: rules R01-R28 of the admin spec. Pure functions, so the editor runs them while the
  * reviewer types and the server runs the very same ones before it saves, marks ready or publishes.
  *
  *   block = the post cannot be marked ready or published; warn = it can, with the warning shown;
@@ -105,7 +106,7 @@ function tables(body: string): Table[] {
   return found;
 }
 
-/** Runs rules R01-R27. Always returns at least one entry per rule: a violation, or an "ok" when the rule is met. */
+/** Runs rules R01-R28. Always returns at least one entry per rule: a violation, or an "ok" when the rule is met. */
 export function checkPost(draft: BlogDraft, ctx: BlogContext): Check[] {
   const out: Check[] = [];
   const h1 = draft.h1.trim(), seoTitle = draft.seoTitle.trim(), meta = draft.meta.trim(), slug = draft.slug.trim(), keyword = draft.keyword.trim();
@@ -373,6 +374,9 @@ export function checkPost(draft: BlogDraft, ctx: BlogContext): Check[] {
     const figures = masked.split('\n').filter(line => /^\s*(?:[-*+]|\d+\.)\s/.test(line) && /\d/.test(line)).length;
     out.push(tables(masked).length || figures >= 3 ? ok('R27', 'Có bảng hoặc danh sách số liệu cụ thể.') : warn('R27', 'Bài mức A nên có ít nhất một bảng so sánh hoặc danh sách số liệu (khoảng cách, thời gian di chuyển, diện tích, chi phí).', { field: 'body' }));
   }
+
+  // R28 machine-made writing and too little real detail (advice only: it never blocks)
+  out.push(...checkAiStyle(body).map(found => (found.level === 'ok' ? ok('R28', found.message) : warn('R28', found.message, { field: 'body', ...(found.offset === undefined ? {} : { offset: found.offset, length: found.length }) }))));
 
   return out;
 }
