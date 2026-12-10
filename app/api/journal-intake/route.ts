@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { NextRequest, NextResponse } from 'next/server';
-import { intakePost, parseIntake, sameSecret } from '@/lib/journal-intake';
+import { intakePost, parseImageLines, parseIntake, sameSecret } from '@/lib/journal-intake';
 import { readLimitedBody } from '@/lib/request';
 import { siteUrl } from '@/lib/site';
 
@@ -8,7 +8,7 @@ const NO_STORE = { 'Cache-Control': 'no-store' };
 const reply = (body: object, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
 
 /**
- * The door for the Make scenario: POST the post (head block + Markdown, optional Vietnamese version and photo addresses), as JSON or as a form with the fields text, titleVi, bodyVi and images (a JSON list)
+ * The door for the Make scenario: POST the post (head block + Markdown, optional Vietnamese version and photo addresses), as JSON or as a form with the fields text, titleVi, bodyVi, images (a JSON list) and imageLines (one photo per line: address | description | cover)
  * with the header "Authorization: Bearer <JOURNAL_INTAKE_TOKEN>". It creates or refreshes a DRAFT in /admin/journal and answers with the
  * quality report. It never makes a post ready or live. Without JOURNAL_INTAKE_TOKEN set on the Worker the door does not exist (404).
  */
@@ -29,7 +29,8 @@ export async function POST(request: NextRequest) {
       const field = (name: string) => { const value = form.get(name); return typeof value === 'string' ? value : ''; };
       let images: unknown = [];
       if (field('images').trim()) { try { images = JSON.parse(field('images')); } catch { return reply({ error: 'The "images" field must be a JSON list.' }, 400); } }
-      json = { text: field('text'), titleVi: field('titleVi'), bodyVi: field('bodyVi'), images };
+      const lines = parseImageLines(field('imageLines'));
+      json = { text: field('text'), titleVi: field('titleVi'), bodyVi: field('bodyVi'), images: [...(Array.isArray(images) ? images : []), ...lines] };
     } catch { return reply({ error: 'Invalid form' }, 400); }
   } else {
     try { json = JSON.parse(new TextDecoder().decode(raw)); } catch { return reply({ error: 'Invalid JSON' }, 400); }

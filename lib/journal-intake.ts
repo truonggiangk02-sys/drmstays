@@ -40,6 +40,20 @@ export const imageHosts = (): string[] => {
   return configured.length ? configured : DEFAULT_IMAGE_HOSTS;
 };
 
+/**
+ * Photos written one per line, as a person types them in a sheet cell: `https://...jpg | Description of the photo | cover`.
+ * The third part is optional; without it the first photo is the cover. Lines that are not a web address are ignored.
+ */
+export function parseImageLines(raw: string): IntakeImage[] {
+  const out: IntakeImage[] = [];
+  for (const line of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    const parts = line.split('|').map(part => part.trim());
+    if (!/^https:\/\//i.test(parts[0] || '')) continue;
+    out.push({ url: parts[0].slice(0, 600), alt: (parts[1] || '').slice(0, BLOG.store.coverAlt), cover: /^cover$/i.test(parts[2] || '') });
+  }
+  return out;
+}
+
 /** Reads the JSON Make sends; null when it is not an object with a post text. */
 export function parseIntake(raw: unknown): IntakeInput | null {
   if (!raw || typeof raw !== 'object') return null;

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { createD1 } from "./helpers/d1";
 import { resetEnvBeforeEach, setEnv } from "./helpers/env";
 import { ORIGIN } from "./helpers/fixtures";
-import { sameSecret } from "@/lib/journal-intake";
+import { parseImageLines, sameSecret } from "@/lib/journal-intake";
 
 resetEnvBeforeEach();
 
@@ -117,11 +117,30 @@ describe("POST /api/journal-intake: a form instead of JSON (what Make sends)", (
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ ok: true, status: "draft", slug: "where-to-stay-da-nang" });
   });
+  it("takes photos written one per line in the imageLines field", async () => {
+    const { bucket } = rig();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(PNG, { status: 200, headers: { "content-type": "image/png" } })));
+    const response = await form({ text: POST, imageLines: "https://res.cloudinary.com/osibublg/image/upload/v1/a.jpg | Studio kitchen with grey cabinets, DRM Stays Do Ba, Da Nang | cover\nhttps://res.cloudinary.com/osibublg/image/upload/v1/b.jpg | Bedroom with desk at DRM Stays Do Ba, Da Nang" });
+    expect((await response.json() as { images: { added: number } }).images.added).toBe(2);
+    expect(bucket.put).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
   it("refuses a form without the post, or with an images field that is not a JSON list", async () => {
     rig();
     expect((await form({ titleVi: "x" })).status).toBe(400);
     expect((await form({ text: POST, images: "not json" })).status).toBe(400);
   });
+});
+
+describe("parseImageLines", () => {
+  it("reads one photo per line: address | description | cover", () => {
+    const lines = parseImageLines("https://res.cloudinary.com/a/1.jpg | Studio kitchen in Da Nang | cover\r\n\n not a link \nhttps://res.cloudinary.com/a/2.jpg|Bedroom with wooden desk\nhttp://insecure.example/3.jpg | x");
+    expect(lines).toEqual([
+      { url: "https://res.cloudinary.com/a/1.jpg", alt: "Studio kitchen in Da Nang", cover: true },
+      { url: "https://res.cloudinary.com/a/2.jpg", alt: "Bedroom with wooden desk", cover: false },
+    ]);
+  });
+  it("gives back nothing for an empty cell", () => expect(parseImageLines("  \n ")).toEqual([]));
 });
 
 describe("POST /api/journal-intake: photos", () => {
