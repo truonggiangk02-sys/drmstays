@@ -3,6 +3,10 @@ declare namespace Cloudflare {
     DB?: D1Database;
     BUCKET?: R2Bucket;
     ADMIN_PASSWORD?: string;
+    /** Secret for POST /api/journal-intake (the Make scenario). At least 32 characters; without it the door does not exist. */
+    JOURNAL_INTAKE_TOKEN?: string;
+    /** Hosts the intake may copy photos from, comma-separated. Default: res.cloudinary.com. */
+    INTAKE_IMAGE_HOSTS?: string;
     SITE_URL?: string;
     TELEGRAM_BOT_TOKEN?: string;
     TELEGRAM_CHAT_ID?: string;
