@@ -4,6 +4,7 @@ import { parsePastedPost } from './blog-frontmatter';
 import { BLOG } from './blog-standard';
 import { runJournalAction, type JournalPayload } from './journal-admin';
 import { fetchPublicImage, listPostPhotos, setCover, storePostPhoto } from './journal-images';
+import { getKnownPrices } from './known-prices';
 import { slugify } from './journal-markdown';
 
 /*
@@ -103,7 +104,8 @@ export async function intakePost(input: IntakeInput, now = new Date()): Promise<
     intent: f.intent || '', template: f.template || '', level: f.level || '', topic: f.topic || '', authorId: await findAuthor(db, f.author || ''),
     date: f.date || '', body: parsed.body, coverAlt: f.coverAlt || '', titleVi: input.titleVi, metaVi: '', bodyVi: input.bodyVi, reviews: [], confirmSlugChange: false,
   };
-  const saved = await runJournalAction(payload, now);
+  const knownPrices = await getKnownPrices();
+  const saved = await runJournalAction(payload, now, knownPrices);
   if (!saved.ok) return { ok: false, code: saved.code, error: saved.error, checks: saved.checks ? brief(saved.checks) : undefined };
 
   // Photos: only from the allowed hosts, and only when the draft has none yet (a second run must not pile them up).
@@ -131,7 +133,7 @@ export async function intakePost(input: IntakeInput, now = new Date()): Promise<
   }
 
   // Check again now that the photos are in (the cover and photo rules look at them).
-  const final = result.added ? await runJournalAction(payload, now) : saved;
+  const final = result.added ? await runJournalAction(payload, now, knownPrices) : saved;
   const checks = final.ok ? final.checks : saved.checks;
   return {
     ok: true, id, slug: final.ok ? final.slug : saved.slug, created: !existing,

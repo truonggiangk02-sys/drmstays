@@ -135,8 +135,6 @@ export function checkAiStyle(body: string): StyleFinding[] {
   if (total >= 300 && dashes / (total / 1000) > 3) warn(`Dùng dấu gạch dài "—" ${dashes} lần (${(dashes / (total / 1000)).toFixed(1)} lần mỗi 1.000 từ). AI hay lạm dụng dấu này; thay bằng dấu phẩy, dấu chấm hoặc ngoặc.`);
   const notJust = masked.match(/\bnot (?:only|just)\b[^.!?]{0,80}\b(?:but|it's|it is)\b/gi) || [];
   if (notJust.length >= 2) warn(`Cấu trúc "not only … but also / not just … it's …" lặp ${notJust.length} lần. Chỉ giữ nếu thật sự cần.`);
-  const threes = masked.match(/\b[\p{L}'-]+(?: [\p{L}'-]+){0,2}, [\p{L}'-]+(?: [\p{L}'-]+){0,2},? (?:and|or) [\p{L}'-]+/gu) || [];
-  if (total >= 400 && threes.length / (total / 1000) > 9) warn(`Nhiều danh sách ba món "A, B and C" (${threes.length} chỗ). AI hay ép mọi thứ thành ba ý; để số ý đúng như thực tế.`);
   const exclaims = (masked.match(/!/g) || []).length;
   if (exclaims > 2) warn(`Có ${exclaims} dấu chấm than. Giọng chủ nhà thật thường bình tĩnh hơn; bỏ bớt.`);
 

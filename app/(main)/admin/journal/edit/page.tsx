@@ -1,3 +1,4 @@
+import { faqPrices } from '@/lib/known-prices';
 import { redirect } from 'next/navigation';
 import { AdminShell } from '@/components/admin-shell';
 import { JournalEditor, type EditorFields } from '@/components/journal-editor';
@@ -41,6 +42,7 @@ export default async function JournalEdit({ searchParams }: { searchParams: Prom
     for (const type of building.types) { paths.add(`/en/types/${type.id}`); [type.priceFrom, type.depositVnd, ...type.rooms.map(room => room.monthlyPrice)].forEach(value => value && value > 0 && prices.add(value)); }
     for (const room of building.rooms) { paths.add(`/en/rooms/${room.id}`); [room.monthlyPrice, room.depositVnd].forEach(value => value && value > 0 && prices.add(value)); }
   }
+  for (const amount of await faqPrices()) prices.add(amount); // electricity per kWh, service fee: stated in the FAQ, so true
   for (const post of rows) if (post.published === 1 && post.slug) paths.add(`/en/journal/${post.slug}`);
   const links: LinkChoice[] = [
     ...MAIN_PAGES,

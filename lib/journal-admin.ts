@@ -53,7 +53,7 @@ const fail = (code: number, error: string, checks?: Check[]): ActionResult => ({
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
 
 /** Applies one button of the editor. `save` and `ready` write the whole form; the others change the status. */
-export async function runJournalAction(payload: JournalPayload, now = new Date()): Promise<ActionResult> {
+export async function runJournalAction(payload: JournalPayload, now = new Date(), knownPrices: number[] = []): Promise<ActionResult> {
   const db = env.DB;
   if (!db) return fail(503, 'Database unavailable');
   let stored: Stored | null;
@@ -94,7 +94,7 @@ export async function runJournalAction(payload: JournalPayload, now = new Date()
     h1: payload.h1, seoTitle: payload.seoTitle, meta: payload.meta, slug: payload.slug || slugify(payload.h1), keyword: payload.keyword, variations: payload.variations,
     intent: payload.intent, template: payload.template, level: payload.level, topic: payload.topic, authorId, body: payload.body, coverAlt: payload.coverAlt, hasCover: (cover?.n || 0) > 0,
   };
-  const checks = checkPost(draft, { selfId: id, others: rows.map(row => ({ id: row.id, slug: row.slug, h1: row.title_en, keyword: row.primary_keyword, status: row.status })), knownPrices: [] });
+  const checks = checkPost(draft, { selfId: id, others: rows.map(row => ({ id: row.id, slug: row.slug, h1: row.title_en, keyword: row.primary_keyword, status: row.status })), knownPrices });
 
   // The editor shows warnings; only blocks stop a post from becoming ready, live or updated.
   if (action !== 'save' && blockers(checks).length) return fail(422, `Còn ${blockers(checks).length} lỗi chặn, chưa thể ${action === 'ready' ? 'đánh dấu sẵn sàng' : action === 'publish' ? 'đăng' : 'cập nhật'}.`, checks);
