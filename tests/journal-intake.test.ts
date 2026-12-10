@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { createD1 } from "./helpers/d1";
 import { resetEnvBeforeEach, setEnv } from "./helpers/env";
 import { ORIGIN } from "./helpers/fixtures";
-import { parseImageLines, sameSecret } from "@/lib/journal-intake";
+import { fitAlt, parseImageLines, placePhotos, sameSecret } from "@/lib/journal-intake";
 
 resetEnvBeforeEach();
 
@@ -168,5 +168,32 @@ describe("POST /api/journal-intake: photos", () => {
     expect(json.images.skipped).toBeTruthy();
     expect(bucket.put).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("fitAlt", () => {
+  it("leaves a description inside 5-18 words alone", () => expect(fitAlt("Bathroom with shower, washbasin and towel rail, Doraemon's Land Do Ba, Da Nang")).toBe("Bathroom with shower, washbasin and towel rail, Doraemon's Land Do Ba, Da Nang"));
+  it("drops the room number when the description is too long", () => {
+    const out = fitAlt("Kitchen with white cabinets, silver refrigerator and a bouquet of flowers, room P204, Doraemon's Land Do Ba, Da Nang");
+    expect(out).toBe("Kitchen with white cabinets, silver refrigerator and a bouquet of flowers, Doraemon's Land Do Ba, Da Nang");
+    expect(out.split(" ").length).toBeLessThanOrEqual(18);
+  });
+  it("cuts a very long description and removes square brackets", () => expect(fitAlt("[x] " + "word ".repeat(30)).split(" ").length).toBe(18));
+});
+
+describe("placePhotos", () => {
+  const body = "Opening answer.\n\n## Key takeaways\n\n- one\n- two\n\n## How much is it?\n\nAnswer one.\nMore.\n\nDetails.\n\n## Where is it?\n\nAnswer two.\n\n## Frequently asked questions\n\n### Q?\n\nA.\n";
+  const photos = [{ id: "11111111-1111-1111-1111-111111111111", alt: "First photo of the kitchen in Da Nang" }, { id: "22222222-2222-2222-2222-222222222222", alt: "Second photo of the bedroom in Da Nang" }, { id: "33333333-3333-3333-3333-333333333333", alt: "Third photo, unused here, of a desk in Da Nang" }];
+  it("puts one picture under each question section, after its opening paragraph, and skips Key takeaways and the FAQ", () => {
+    const out = placePhotos(body, photos);
+    expect(out).toContain("Answer one.\nMore.\n\n![First photo of the kitchen in Da Nang](/media/catalog/11111111-1111-1111-1111-111111111111)\n\nDetails.");
+    expect(out).toContain("Answer two.\n\n![Second photo of the bedroom in Da Nang](/media/catalog/22222222-2222-2222-2222-222222222222)");
+    expect(out).not.toContain("33333333");
+    expect(out.indexOf("![")).toBeGreaterThan(out.indexOf("## How much"));
+  });
+  it("does nothing when there are no photos or the text already has pictures", () => {
+    expect(placePhotos(body, [])).toBe(body);
+    const done = placePhotos(body, photos);
+    expect(placePhotos(done, photos)).toBe(done);
   });
 });

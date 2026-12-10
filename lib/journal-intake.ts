@@ -54,6 +54,38 @@ export function parseImageLines(raw: string): IntakeImage[] {
   return out;
 }
 
+/** A photo description inside the standard's word range: drops a ", room P204" detail first, then cuts the tail. */
+export function fitAlt(raw: string): string {
+  let alt = raw.replace(/[\[\]]/g, '').replace(/\s+/g, ' ').trim();
+  const count = (text: string) => text.split(' ').filter(Boolean).length;
+  if (count(alt) > BLOG.alt.maxWords) alt = alt.replace(/,?\s+room\s+[A-Za-z]?\d+\w*(?=,|$)/i, '').trim();
+  if (count(alt) > BLOG.alt.maxWords) alt = alt.split(' ').slice(0, BLOG.alt.maxWords).join(' ').replace(/[,;:]$/, '');
+  return alt;
+}
+
+/**
+ * Puts the photos into the post text as pictures (the standard wants at least 2 in the body): one under each "##" section
+ * (not Key takeaways, not the FAQ), after the opening paragraph of that section. Leaves a body that already has pictures alone.
+ */
+export function placePhotos(body: string, photos: Array<{ id: string; alt: string }>): string {
+  if (!photos.length || /!\[[^\]]*\]\(/.test(body)) return body;
+  const lines = body.split('\n');
+  const out: string[] = [];
+  let next = 0;
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    const heading = /^##\s+(.+?)\s*$/.exec(lines[i]);
+    if (!heading || next >= photos.length || /^(key takeaways|frequently asked questions)/i.test(heading[1])) continue;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) { out.push(lines[j]); j++; }
+    while (j < lines.length && lines[j].trim()) { out.push(lines[j]); j++; }
+    const photo = photos[next++];
+    out.push('', `![${fitAlt(photo.alt)}](/media/catalog/${photo.id})`);
+    i = j - 1;
+  }
+  return out.join('\n');
+}
+
 /** Reads the JSON Make sends; null when it is not an object with a post text. */
 export function parseIntake(raw: unknown): IntakeInput | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -137,7 +169,7 @@ export async function intakePost(input: IntakeInput, now = new Date()): Promise<
         if (!image.alt) { result.failed.push(`${image.url.slice(0, 80)}: thiếu mô tả alt.`); continue; }
         const fetched = await fetchPublicImage(image.url);
         if (!fetched.ok) { result.failed.push(`${image.url.slice(0, 80)}: ${fetched.error}`); continue; }
-        const stored = await storePostPhoto(id, fetched.bytes, image.alt);
+        const stored = await storePostPhoto(id, fetched.bytes, fitAlt(image.alt));
         if (!stored.ok) { result.failed.push(`${image.url.slice(0, 80)}: ${stored.error}`); continue; }
         result.added += 1;
         if (!coverId && (image.cover || index === 0)) coverId = stored.id;
@@ -146,8 +178,15 @@ export async function intakePost(input: IntakeInput, now = new Date()): Promise<
     }
   }
 
+  // The photos the draft now has: the cover's description goes into the cover field and the others into the text as pictures.
+  const photos = input.images.length ? await listPostPhotos(id) : [];
+  if (photos.length) {
+    payload.coverAlt = fitAlt(photos[0].alt);
+    payload.body = placePhotos(payload.body, photos.slice(1, 1 + BLOG.imagesPerPost));
+  }
+
   // Check again now that the photos are in (the cover and photo rules look at them).
-  const final = result.added ? await runJournalAction(payload, now, knownPrices) : saved;
+  const final = photos.length ? await runJournalAction(payload, now, knownPrices) : saved;
   const checks = final.ok ? final.checks : saved.checks;
   return {
     ok: true, id, slug: final.ok ? final.slug : saved.slug, created: !existing,
