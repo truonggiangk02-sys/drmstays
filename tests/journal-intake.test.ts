@@ -106,6 +106,24 @@ describe("POST /api/journal-intake: what it does", () => {
   });
 });
 
+describe("POST /api/journal-intake: a form instead of JSON (what Make sends)", () => {
+  const form = async (fields: Record<string, string>) => {
+    const { POST: handler } = await import("@/app/api/journal-intake/route");
+    return handler(new NextRequest(`${ORIGIN}/api/journal-intake`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() }));
+  };
+  it("reads a post with line breaks and quotes as a form and makes a draft", async () => {
+    rig();
+    const response = await form({ text: POST + '\n\nHe said "quiet" & calm.\nSecond line.', titleVi: "Nên ở đâu ở Đà Nẵng", bodyVi: "Nội dung" });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ ok: true, status: "draft", slug: "where-to-stay-da-nang" });
+  });
+  it("refuses a form without the post, or with an images field that is not a JSON list", async () => {
+    rig();
+    expect((await form({ titleVi: "x" })).status).toBe(400);
+    expect((await form({ text: POST, images: "not json" })).status).toBe(400);
+  });
+});
+
 describe("POST /api/journal-intake: photos", () => {
   it("copies photos only from the allowed hosts and sets the cover", async () => {
     const { bucket } = rig();
