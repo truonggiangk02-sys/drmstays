@@ -23,6 +23,57 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+/** A stand-in for Cloudflare's cache (caches.default): put and match by URL. */
+function stubCache() {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("caches", { default: {
+    put: async (request: Request, response: Response) => { saved.set(request.url, await response.text()); },
+    match: async (request: Request) => (saved.has(request.url) ? new Response(saved.get(request.url)) : undefined),
+  } });
+  return saved;
+}
+
+describe("saved copy (survives a cold start)", () => {
+  const down = async () => { throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); };
+  it("serves the last good answer, without availability, when Staydesk times out on a cold start", async () => {
+    const saved = stubCache();
+    stubFetch();
+    await getStaydeskCatalog();
+    expect(saved.size).toBe(1);
+    resetStaydeskCache(); // a new isolate: nothing in memory
+    stubFetch(down);
+    const answer = await getStaydeskCatalog();
+    expect(answer.buildings.map(building => building.name)).toEqual(["AnLiu"]);
+    expect(answer.checkIn).toBeNull();
+  });
+  it("a dated search falls back to the copy and never claims a room is free", async () => {
+    stubCache();
+    stubFetch(async () => new Response(JSON.stringify({ ...catalog, buildings: [{ id: "b1", name: "AnLiu", rooms: [{ id: "r1", name: "101", available: true }] }] }), { status: 200 }));
+    await getStaydeskCatalog();
+    resetStaydeskCache();
+    stubFetch(down);
+    const answer = await getStaydeskCatalog("2026-11-01", "2026-11-05");
+    expect(answer.buildings[0].rooms[0].available).toBeNull();
+  });
+  it("the admin (fresh) never gets the saved copy", async () => {
+    stubCache();
+    stubFetch();
+    await getStaydeskCatalog();
+    resetStaydeskCache();
+    stubFetch(down);
+    await expect(getFreshStaydeskCatalog()).rejects.toThrow();
+  });
+  it("still fails when Staydesk is down and nothing was ever saved", async () => {
+    stubCache();
+    stubFetch(down);
+    await expect(getStaydeskCatalog()).rejects.toThrow();
+  });
+  it("works where there is no cache at all", async () => {
+    stubFetch();
+    expect((await getStaydeskCatalog()).buildings).toHaveLength(1);
+  });
+});
+
 describe("catalog cache", () => {
   it("asks Staydesk once for many visits within a minute", async () => {
     const fetchMock = stubFetch();
