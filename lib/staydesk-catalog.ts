@@ -47,6 +47,36 @@ const MAX_ENTRIES = 100;
 /** Furthest check-in (days ahead) that is forwarded to Staydesk. */
 const MAX_DAYS_AHEAD = 730;
 
+/**
+ * The last good answer without dates is also kept in Cloudflare's cache for a day (it survives a cold start, which the
+ * per-isolate copy above does not). Used only when Staydesk cannot answer: the public site then shows the buildings and
+ * rooms as of the last good answer, without availability, instead of "not ready".
+ */
+const SNAPSHOT_URL = 'https://snapshot.drmstays.internal/staydesk-catalog';
+const SNAPSHOT_SECONDS = 24 * 60 * 60;
+
+/** Cloudflare's own cache (`caches.default` exists only on Workers). */
+const workerCache = (): Cache | null => (typeof caches === 'undefined' ? null : (caches as unknown as { default?: Cache }).default ?? null);
+
+async function saveSnapshot(catalog: SourceCatalog) {
+  try {
+    const cache = workerCache();
+    if (!cache) return;
+    await cache.put(new Request(SNAPSHOT_URL), new Response(JSON.stringify(catalog), { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${SNAPSHOT_SECONDS}` } }));
+  } catch { /* no cache here (local, tests): the site just has no durable copy */ }
+}
+
+async function readSnapshot(): Promise<SourceCatalog | null> {
+  try {
+    const cache = workerCache();
+    if (!cache) return null;
+    const hit = await cache.match(new Request(SNAPSHOT_URL));
+    const catalog = hit ? (await hit.json()) as SourceCatalog : null;
+    // Availability is unknown in a copy: it was taken without dates, and an old answer must not claim a room is free.
+    return catalog && Array.isArray(catalog.buildings) ? { checkIn: null, checkOut: null, buildings: catalog.buildings.map(building => ({ ...building, rooms: building.rooms.map(room => ({ ...room, available: null })) })) } : null;
+  } catch { return null; }
+}
+
 type Entry = { catalog: SourceCatalog; at: number };
 const store = new Map<string, Entry>();
 
@@ -118,11 +148,17 @@ export async function getStaydeskCatalog(
   try {
     const catalog = await requestCatalog(dates);
     remember(key, catalog);
+    if (!dates) await saveSnapshot(catalog);
     return catalog;
   } catch (error) {
+    const name = error instanceof Error ? error.name : 'unknown error';
     if (!options.fresh && hit && Date.now() - hit.at < STALE_MS) {
-      console.error('Staydesk catalog unavailable, serving a cached copy', error instanceof Error ? error.name : 'unknown error');
+      console.error('Staydesk catalog unavailable, serving a cached copy', name);
       return hit.catalog;
+    }
+    if (!options.fresh) {
+      const snapshot = await readSnapshot();
+      if (snapshot) { console.error('Staydesk catalog unavailable, serving the saved copy', name); return snapshot; }
     }
     throw error;
   }
