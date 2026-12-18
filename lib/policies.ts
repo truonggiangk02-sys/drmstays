@@ -3,10 +3,11 @@ export type PolicySection = (typeof policySections)[number];
 type Block = { heading: string; paragraphs: string[] };
 type Policy = { title: string; intro: string; blocks: Block[] };
 
-export const POLICIES_UPDATED = '2026-11-11';
+export const POLICIES_UPDATED = '2026-12-18';
 
 // DRAFT wording: the owner reviews and approves it before the site goes live. It deliberately states no refund
-// percentages, deadlines or legal entity details; those are agreed per room and in the written agreement.
+// percentages or legal entity details; those are agreed per room and in the written agreement. The deposit
+// cancellation deadline (2 days before the first day of stay) was confirmed by the site owner.
 export const policies: Record<'vi' | 'en', Record<PolicySection, Policy>> = {
   vi: {
     privacy: {
@@ -42,7 +43,10 @@ export const policies: Record<'vi' | 'en', Record<PolicySection, Policy>> = {
           'Tiền cọc, thời hạn thuê tối thiểu và điều kiện hủy có thể khác nhau tùy phòng; thông tin hiển thị trên trang phòng (nếu có) và được ghi lại trong thỏa thuận thuê.',
           'Nếu bạn cần hủy hoặc đổi ngày, hãy liên hệ với chúng tôi càng sớm càng tốt để được hỗ trợ.',
         ] },
-        { heading: 'Hoàn tiền', paragraphs: ['Việc hoàn tiền cọc (nếu có) được thực hiện theo điều khoản đã thỏa thuận trong văn bản xác nhận.'] },
+        { heading: 'Hoàn tiền', paragraphs: [
+          'Việc hoàn tiền cọc (nếu có) được thực hiện theo điều khoản đã thỏa thuận trong văn bản xác nhận.',
+          'Để nhận lại tiền cọc, vui lòng liên hệ hủy đặt phòng trước ngày ở đầu tiên ít nhất 2 ngày. Nếu hủy sau hạn này, tiền cọc không được hoàn lại. Nếu đến ngày đặt bạn không liên hệ mà vẫn đến ở, tiền cọc cũng không được hoàn lại.',
+        ] },
       ],
     },
     terms: {
@@ -91,7 +95,10 @@ export const policies: Record<'vi' | 'en', Record<PolicySection, Policy>> = {
           'Deposit, minimum stay and cancellation conditions can differ by room; they are shown on the room page where available and recorded in the rental agreement.',
           'If you need to cancel or change dates, please contact us as early as possible and we will help.',
         ] },
-        { heading: 'Refunds', paragraphs: ['Any refund of a deposit follows the terms agreed in the written confirmation.'] },
+        { heading: 'Refunds', paragraphs: [
+          'Any refund of a deposit follows the terms agreed in the written confirmation.',
+          'To get your deposit back, contact us to cancel at least 2 days before your first day of stay. If you cancel after that deadline, the deposit is not refunded. If you do not contact us and arrive to stay on the booked date, the deposit is also lost.',
+        ] },
       ],
     },
     terms: {
