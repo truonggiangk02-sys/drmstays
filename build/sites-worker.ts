@@ -3,8 +3,8 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import { canonicalRedirect } from "../lib/canonical-host";
 import { asComingSoonResponse, shouldShowComingSoon } from "../lib/coming-soon";
 import { indexingAllowed } from "../lib/site";
-import { runBackup } from "../lib/backup";
-import { alertOutage } from "../lib/alerts";
+import { latestBackup, missedBackup, runBackup } from "../lib/backup";
+import { alertOutage, notifyOwner } from "../lib/alerts";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 let warnedMissingSiteUrl = false;
@@ -24,7 +24,12 @@ export default {
   /** Cron trigger (see deploy-config.mjs): the daily database backup. A failure is reported on Telegram. */
   async scheduled(_event: ScheduledController, env: Cloudflare.Env, ctx: ExecutionContext) {
     if (!env.DB || !env.BUCKET) return;
-    const job = runBackup(env.DB, env.BUCKET).then((result) => console.log(`Backup ${result.key}: ${result.rows} rows, ${result.tables} tables, ${result.removed} old removed`)).catch(async (error) => {
+    const job = (async () => {
+      const before = await latestBackup(env.BUCKET!).catch(() => null);
+      const result = await runBackup(env.DB!, env.BUCKET!);
+      console.log(`Backup ${result.key}: ${result.rows} rows, ${result.tables} tables, ${result.removed} old removed`);
+      if (missedBackup(before?.date)) await notifyOwner(`the daily database backup works again (${result.key}, ${result.rows} rows). Your last backup before this was ${before!.date}.`);
+    })().catch(async (error) => {
       const why = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       console.error("Backup failed:", why);
       await alertOutage("backup-failed", `the daily database backup failed.\n${why.slice(0, 200)}`);

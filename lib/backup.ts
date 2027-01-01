@@ -58,13 +58,34 @@ async function bucketManifest(bucket: R2Bucket): Promise<{ objects: number; byte
   return { objects, bytes };
 }
 
+const RETRY_DELAYS_MS = [1000, 4000, 10000];
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** R2 sometimes answers a write with a passing "internal error (10001)"; trying again a few seconds later normally works. */
+async function withRetry<T>(action: () => Promise<T>, wait: (ms: number) => Promise<void>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await action(); } catch (error) {
+      if (attempt >= RETRY_DELAYS_MS.length) throw error;
+      console.warn(`Backup write failed (attempt ${attempt + 1}), retrying:`, error instanceof Error ? error.message : String(error));
+      await wait(RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+/** True when the newest backup is older than yesterday, i.e. at least one daily run was missed before this one. */
+export function missedBackup(latestDate: string | null | undefined, now = new Date()): boolean {
+  if (!latestDate) return false;
+  const gapDays = Math.floor((Date.parse(now.toISOString().slice(0, 10)) - Date.parse(latestDate)) / 86400000);
+  return gapDays > 1;
+}
+
 /** Writes today's backup and removes the ones beyond the newest KEEP_BACKUPS. */
-export async function runBackup(db: D1Database, bucket: R2Bucket, now = new Date()): Promise<{ key: string; rows: number; tables: number; removed: number }> {
+export async function runBackup(db: D1Database, bucket: R2Bucket, now = new Date(), wait: (ms: number) => Promise<void> = sleep): Promise<{ key: string; rows: number; tables: number; removed: number }> {
   const dump = await dumpDatabase(db, now);
   const key = backupKey(now);
-  await bucket.put(key, dump.sql, { httpMetadata: { contentType: 'application/sql' }, customMetadata: { rows: String(dump.rows), tables: String(dump.tables) } });
-  const manifest = await bucketManifest(bucket);
-  await bucket.put(key.replace(/\.sql$/, '.json'), JSON.stringify({ createdAt: now.toISOString(), tables: dump.tables, rows: dump.rows, photos: manifest }), { httpMetadata: { contentType: 'application/json' } });
+  await withRetry(() => bucket.put(key, dump.sql, { httpMetadata: { contentType: 'application/sql' }, customMetadata: { rows: String(dump.rows), tables: String(dump.tables) } }), wait);
+  const manifest = await withRetry(() => bucketManifest(bucket), wait);
+  await withRetry(() => bucket.put(key.replace(/\.sql$/, '.json'), JSON.stringify({ createdAt: now.toISOString(), tables: dump.tables, rows: dump.rows, photos: manifest }), { httpMetadata: { contentType: 'application/json' } }), wait);
   const existing = (await bucket.list({ prefix: `${BACKUP_PREFIX}db-` })).objects.map(item => item.key).filter(name => name.endsWith('.sql')).sort();
   const old = existing.slice(0, Math.max(0, existing.length - KEEP_BACKUPS));
   for (const name of old) await bucket.delete([name, name.replace(/\.sql$/, '.json')]);
