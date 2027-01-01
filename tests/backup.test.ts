@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BACKUP_PREFIX, KEEP_BACKUPS, backupKey, dumpDatabase, latestBackup, runBackup } from "@/lib/backup";
+import { BACKUP_PREFIX, KEEP_BACKUPS, backupKey, dumpDatabase, latestBackup, missedBackup, runBackup } from "@/lib/backup";
 import { createD1 } from "./helpers/d1";
 
 function fakeBucket(initial: Record<string, string> = {}) {
@@ -59,5 +59,38 @@ describe("runBackup", () => {
     expect(await latestBackup(asBucket(bucket))).toBeNull();
     await runBackup(db().db as unknown as D1Database, asBucket(bucket), NOW);
     expect(await latestBackup(asBucket(bucket))).toMatchObject({ date: "2026-11-20", rows: 1 });
+  });
+});
+
+describe("runBackup retries", () => {
+  const noWait = async () => {};
+  it("retries a passing R2 error and still stores the backup", async () => {
+    const bucket = fakeBucket();
+    const realPut = bucket.put;
+    let calls = 0;
+    bucket.put = async (key: string, value: string, options?: { customMetadata?: Record<string, string> }) => {
+      if (++calls <= 2) throw new Error("put: We encountered an internal error. Please try again. (10001)");
+      return realPut(key, value, options);
+    };
+    const result = await runBackup(db().db as unknown as D1Database, asBucket(bucket), NOW, noWait);
+    expect(result.key).toBe(backupKey(NOW));
+    expect(bucket.store.has(backupKey(NOW))).toBe(true);
+    expect(calls).toBeGreaterThan(2);
+  });
+
+  it("gives up after the retries and throws the error", async () => {
+    const bucket = fakeBucket();
+    let calls = 0;
+    bucket.put = async () => { calls++; throw new Error("put: internal error (10001)"); };
+    await expect(runBackup(db().db as unknown as D1Database, asBucket(bucket), NOW, noWait)).rejects.toThrow("10001");
+    expect(calls).toBe(4);
+  });
+});
+
+describe("missedBackup", () => {
+  it("is true only when more than a day passed since the newest backup", () => {
+    expect(missedBackup(null, NOW)).toBe(false);
+    expect(missedBackup("2026-11-19", NOW)).toBe(false);
+    expect(missedBackup("2026-11-18", NOW)).toBe(true);
   });
 });

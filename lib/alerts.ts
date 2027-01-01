@@ -16,3 +16,15 @@ export async function alertOutage(key: string, text: string): Promise<boolean> {
     return false;
   }
 }
+
+/** Good news on Telegram (for example a backup that works again after a missed day). Never throws. */
+export async function notifyOwner(text: string): Promise<boolean> {
+  try {
+    if (!telegramConfigured()) return false;
+    await sendTelegram(`DRM Stays: ${text}`);
+    return true;
+  } catch (error) {
+    console.error('Owner notice failed', error instanceof Error ? error.name : 'unknown error');
+    return false;
+  }
+}
